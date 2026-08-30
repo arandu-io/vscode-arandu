@@ -174,7 +174,7 @@ export class AruUpdateManager implements vscode.Disposable {
     }
 
     const task = new vscode.Task(
-      { type: "arandu", task: "update-aru" },
+      { type: "arandu", task: "update-aru", project: folder.uri.toString() },
       folder,
       "Update Aru with Homebrew",
       "Arandu",

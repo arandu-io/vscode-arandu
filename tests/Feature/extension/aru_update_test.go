@@ -77,6 +77,43 @@ func TestTheExtensionOffersAVisibleHomebrewUpdateOnlyAfterUserAction(t *testing.
 	}
 }
 
+func TestTheHomebrewUpdateTaskConformsToTheSharedAranduTaskIdentity(t *testing.T) {
+	var manifest struct {
+		Contributes struct {
+			TaskDefinitions []struct {
+				Properties map[string]struct {
+					Enum []string `json:"enum"`
+				} `json:"properties"`
+			} `json:"taskDefinitions"`
+		} `json:"contributes"`
+	}
+	readJSON(t, "package.json", &manifest)
+	if len(manifest.Contributes.TaskDefinitions) != 1 ||
+		!contains(manifest.Contributes.TaskDefinitions[0].Properties["task"].Enum, "update-aru") {
+		t.Fatal("the Arandu task schema does not include update-aru")
+	}
+
+	raw, err := os.ReadFile(rootPath(t, "src/aruUpdate.ts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := string(raw)
+	if !strings.Contains(source, `{ type: "arandu", task: "update-aru", project: folder.uri.toString() }`) {
+		t.Fatal("the Homebrew task does not carry the selected project identity")
+	}
+
+	coordinatorRaw, err := os.ReadFile(rootPath(t, "src/taskCoordinator.ts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	coordinator := string(coordinatorRaw)
+	for _, seam := range []string{`definition.type === "arandu"`, `typeof definition.project === "string"`} {
+		if !strings.Contains(coordinator, seam) {
+			t.Errorf("the shared task coordinator cannot observe update-aru through %q", seam)
+		}
+	}
+}
+
 func TestTheExtensionChecksForAruUpdatesAsSoonAsAruIsResolved(t *testing.T) {
 	raw, err := os.ReadFile(rootPath(t, "src/extension.ts"))
 	if err != nil {

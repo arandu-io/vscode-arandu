@@ -1,0 +1,86 @@
+[
+  {
+    "command": "migrate:status",
+    "label": "Migration Status",
+    "description": "Inspect applied and pending migrations.",
+    "risk": "inspect",
+    "conflictsWithDev": true
+  },
+  {
+    "command": "route:list",
+    "label": "Route List",
+    "description": "List routes registered by the application.",
+    "risk": "inspect",
+    "conflictsWithDev": true
+  },
+  {
+    "command": "doctor",
+    "label": "Doctor",
+    "description": "Inspect the selected project's framework contracts.",
+    "risk": "inspect",
+    "conflictsWithDev": false
+  },
+  {
+    "command": "migrate",
+    "label": "Run Migrations",
+    "description": "Apply pending database migrations after confirmation.",
+    "risk": "confirm",
+    "conflictsWithDev": true
+  },
+  {
+    "command": "db:seed",
+    "label": "Seed Database",
+    "description": "Run the default database seeder after confirmation.",
+    "risk": "confirm",
+    "conflictsWithDev": true
+  },
+  {
+    "command": "migrate:rollback",
+    "label": "Roll Back Migrations",
+    "description": "Roll back the latest migration batch after typed confirmation.",
+    "risk": "destructive",
+    "conflictsWithDev": true
+  },
+  {
+    "command": "migrate:fresh",
+    "label": "Rebuild Database",
+    "description": "Roll back every migration and migrate again after typed confirmation.",
+    "risk": "destructive",
+    "conflictsWithDev": true
+  },
+  {
+    "command": "make:controller",
+    "label": "Make Controller",
+    "description": "Create one controller from structured options.",
+    "risk": "generator",
+    "conflictsWithDev": true
+  },
+  {
+    "command": "make:migration",
+    "label": "Make Migration",
+    "description": "Create one migration from its name, table and fields.",
+    "risk": "generator",
+    "conflictsWithDev": true
+  },
+  {
+    "command": "make:seeder",
+    "label": "Make Seeder",
+    "description": "Create one database seeder.",
+    "risk": "generator",
+    "conflictsWithDev": true
+  },
+  {
+    "command": "make:model",
+    "label": "Make Model",
+    "description": "Create a model and the selected data-side parts.",
+    "risk": "generator",
+    "conflictsWithDev": true
+  },
+  {
+    "command": "make:module",
+    "label": "Make Module",
+    "description": "Create a complete Model-first application feature.",
+    "risk": "generator",
+    "conflictsWithDev": true
+  }
+]

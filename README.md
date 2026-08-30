@@ -4,7 +4,7 @@
 
 <h1 align="center">Arandu for Visual Studio Code</h1>
 
-<p align="center">First-party Kyse language intelligence and project navigation for Arandu.</p>
+<p align="center">Go to Definition for Arandu view and component references, native Run and Debug, Project Map, and Doctor.</p>
 
 <p align="center">
 <a href="https://github.com/arandu-io/vscode-arandu/actions/workflows/ci.yml"><img src="https://github.com/arandu-io/vscode-arandu/actions/workflows/ci.yml/badge.svg" alt="Build Status"></a>
@@ -25,7 +25,7 @@ The release process attaches a reproducible `arandu-*.vsix` to every
 it and install it from VS Code with **Extensions: Install from VSIX**, or run:
 
 ```bash
-code --install-extension arandu-0.1.0.vsix
+code --install-extension arandu-*.vsix
 ```
 
 ## Preview
@@ -33,14 +33,17 @@ code --install-extension arandu-0.1.0.vsix
 The extension owns `.kyse.go` files and supplies Kyse syntax highlighting,
 comment and indentation rules, and snippets for complete views, layouts,
 control flow, composition, CSRF, and both interpolation forms. Its language
-client connects to `aru lsp` for completion and diagnostics.
+client connects to `aru lsp` for completion, diagnostics, and Go to Definition (F12)
+for Arandu view and component references in Kyse and view references inside Go.
+Ordinary Go symbols remain with the Go extension and `gopls`.
 
 The Arandu activity container has two native views. Project Map starts with the
 active-project selector, then shows application features, HTTP, database,
 views, async, console, native capabilities, community modules, and diagnostics;
 located items open at their source line. Development exposes visible actions to
-select the project, start, stop, or restart `aru dev`, run Doctor immediately,
-and configure the Aru executable.
+select the project, use native Run and Debug, start, stop, or restart `aru dev`,
+run Doctor immediately, and configure the Aru executable. Run and Debug reuses
+the Go debugger and runs an explicit `aru view:build` prelaunch task.
 
 Doctor findings for the selected project also appear in VS Code Problems, with
 stale findings cleared on every refresh. Doctor runs when the extension starts
@@ -48,7 +51,9 @@ and, with debounce, after relevant files in that project are saved.
 
 The map also refreshes from its toolbar. `Arandu: Start Development Server`,
 `Stop`, and `Restart` run `aru dev` in a dedicated terminal only after an
-explicit command; the extension never runs migrations, seeders, or generators.
+explicit command; the extension never runs migrations, seeders, or generators
+automatically. `Arandu: Run Aru Command…` exposes common inspection, database,
+and generator tasks for the selected project with the required confirmations.
 
 ## Aru discovery
 
@@ -57,7 +62,7 @@ extension discovers projects nested below every filesystem workspace folder. A
 single project is selected automatically; when several exist, choose one from
 the Project Map row or either view toolbar. The choice is remembered for that
 workspace and becomes the single root for the language server, Project Map,
-Doctor, file watcher, Development terminal, and visible Homebrew task.
+Doctor, file watcher, Development terminal, Run and Debug, visible Aru and Homebrew tasks.
 
 For the selected project, the adapter resolves `aru` in this order:
 

@@ -189,7 +189,7 @@ func TestTheExtensionStartsTheAranduLanguageClientAndProjectMap(t *testing.T) {
 			welcomeByState[welcome.When] = welcome.Contents
 		}
 	}
-	stopped := welcomeByState["arandu.project.selected && !arandu.dev.running"]
+	stopped := welcomeByState["arandu.project.selected && !arandu.dev.running && !arandu.debug.running"]
 	for _, action := range []string{
 		"[Start aru dev](command:arandu.dev.start)",
 		"[Run Doctor](command:arandu.doctor.run)",

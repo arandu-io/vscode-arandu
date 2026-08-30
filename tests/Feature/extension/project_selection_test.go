@@ -197,6 +197,28 @@ func TestTheProjectMapUsesTheSelectedRootForEveryEditorCapability(t *testing.T) 
 	}
 }
 
+func TestTheProjectMapAttachesKyseAndGoDocumentsOnlyToTheSelectedProjectLSP(t *testing.T) {
+	raw, err := os.ReadFile(rootPath(t, "src/extension.ts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := string(raw)
+	for _, seam := range []string{
+		`language: "kyse"`,
+		`pattern: { baseUri: folder.uri.toString(), pattern: "**/*.kyse.go" }`,
+		`language: "go"`,
+		`pattern: { baseUri: folder.uri.toString(), pattern: "**/*.go" }`,
+		"workspaceFolder: folder",
+	} {
+		if !strings.Contains(source, seam) {
+			t.Errorf("selected-project LSP selector does not contain %q", seam)
+		}
+	}
+	if got := strings.Count(source, "baseUri: folder.uri.toString()"); got != 2 {
+		t.Fatalf("selected-project LSP root constraints = %d, want two", got)
+	}
+}
+
 func TestTheProjectMapSwitchStopsTheOldServerWithoutStartingAnother(t *testing.T) {
 	var contract struct {
 		ProjectSwitchStartsDev *bool `json:"projectSwitchStartsDev"`

@@ -3,12 +3,16 @@ import * as vscode from "vscode";
 import { LanguageClient, State, type LanguageClientOptions, type ServerOptions } from "vscode-languageclient/node";
 import adapterContract from "./adapterContract.json";
 import { resolveAruExecutable } from "./aru";
+import { AruCommandManager } from "./aruCommands";
 import { AruUpdateManager } from "./aruUpdate";
+import { AranduDebugProvider, AranduDebugSessions, aranduDebugConfiguration } from "./debug";
 import { ProjectMapProvider } from "./projectMap";
 import { AranduProjects } from "./projects";
 import type { AranduProject } from "./projects";
 import graphContract from "./projectGraphContract.json";
 import { parseProjectGraph } from "./projectGraphSchema";
+import { AranduTaskProvider } from "./tasks";
+import { AranduTaskCoordinator } from "./taskCoordinator";
 
 const configureAction = "Configure Aru Path";
 const retryAction = "Retry";
@@ -44,6 +48,8 @@ class AranduController implements vscode.Disposable {
   private readonly devStatus = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 99);
   private readonly projects: AranduProjects;
   private readonly aruUpdates: AruUpdateManager;
+  private readonly taskCoordinator = new AranduTaskCoordinator();
+  private readonly debugSessions: AranduDebugSessions;
   private readonly permanentDisposables: vscode.Disposable[] = [];
   private runtimeDisposables: vscode.Disposable[] = [];
   private client: LanguageClient | undefined;
@@ -56,12 +62,19 @@ class AranduController implements vscode.Disposable {
 
   public constructor(context: vscode.ExtensionContext) {
     this.projects = new AranduProjects(context);
+    this.debugSessions = new AranduDebugSessions(() => this.syncDebugRunning());
     this.aruUpdates = new AruUpdateManager(context, this.output, async () => this.projects.active?.folder);
+    const aruCommands = new AruCommandManager(
+      this.projects,
+      () => this.devTerminal !== undefined,
+      this.taskCoordinator,
+    );
     this.status.name = "Arandu";
     this.status.show();
     this.devStatus.name = "Arandu Development Server";
     this.devStatus.show();
     this.setDevRunning(false);
+    this.syncDebugRunning();
     this.permanentDisposables.push(
       this.output,
       this.doctorDiagnostics,
@@ -71,6 +84,23 @@ class AranduController implements vscode.Disposable {
       this.status,
       this.devStatus,
       this.aruUpdates,
+      this.taskCoordinator,
+      this.debugSessions,
+      aruCommands,
+      vscode.debug.registerDebugConfigurationProvider(
+        "go",
+        new AranduDebugProvider(
+          this.projects,
+          () => this.devTerminal !== undefined,
+          this.taskCoordinator,
+        ),
+        vscode.DebugConfigurationProviderTriggerKind.Dynamic,
+      ),
+      vscode.tasks.registerTaskProvider("arandu", new AranduTaskProvider(
+        this.projects,
+        this.taskCoordinator,
+        () => this.devTerminal !== undefined,
+      )),
       vscode.commands.registerCommand("arandu.project.select", () => this.selectProject()),
       vscode.commands.registerCommand("arandu.projectMap.refresh", () => this.refresh()),
       vscode.commands.registerCommand("arandu.doctor.run", () => this.refresh()),
@@ -80,6 +110,8 @@ class AranduController implements vscode.Disposable {
       vscode.commands.registerCommand("arandu.dev.start", () => this.startDev()),
       vscode.commands.registerCommand("arandu.dev.stop", () => this.stopDev()),
       vscode.commands.registerCommand("arandu.dev.restart", () => this.restartDev()),
+      vscode.commands.registerCommand("arandu.debug.start", () => this.startSelectedProject(false)),
+      vscode.commands.registerCommand("arandu.debug.run", () => this.startSelectedProject(true)),
       vscode.window.onDidCloseTerminal((terminal) => {
         if (terminal === this.devTerminal) {
           this.devTerminal = undefined;
@@ -165,11 +197,18 @@ class AranduController implements vscode.Disposable {
       options: { cwd: folder.uri.fsPath, shell: false },
     };
     const clientOptions: LanguageClientOptions = {
-      documentSelector: [{
-        language: "kyse",
-        scheme: "file",
-        pattern: { baseUri: folder.uri.toString(), pattern: "**/*.kyse.go" },
-      }],
+      documentSelector: [
+        {
+          language: "kyse",
+          scheme: "file",
+          pattern: { baseUri: folder.uri.toString(), pattern: "**/*.kyse.go" },
+        },
+        {
+          language: "go",
+          scheme: "file",
+          pattern: { baseUri: folder.uri.toString(), pattern: "**/*.go" },
+        },
+      ],
       diagnosticCollectionName: "arandu",
       outputChannel: this.output,
       workspaceFolder: folder,
@@ -295,6 +334,15 @@ class AranduController implements vscode.Disposable {
       : undefined;
     void vscode.commands.executeCommand("setContext", "arandu.project.selected", project !== undefined);
     void vscode.commands.executeCommand("setContext", "arandu.projects.multiple", this.projects.availableCount > 1);
+    this.syncDebugRunning();
+  }
+
+  private syncDebugRunning(): void {
+    const project = this.projects.active;
+    void vscode.commands.executeCommand(
+      "setContext", "arandu.debug.running",
+      project !== undefined && this.debugSessions.isRunning(project),
+    );
   }
 
   private async selectProject(): Promise<void> {
@@ -387,6 +435,46 @@ class AranduController implements vscode.Disposable {
     }
   }
 
+  private async startSelectedProject(noDebug: boolean): Promise<void> {
+    if (!vscode.workspace.isTrusted) {
+      await vscode.window.showErrorMessage("Trust this workspace before running or debugging an Arandu project.");
+      return;
+    }
+    if (this.devTerminal !== undefined) {
+      await vscode.window.showWarningMessage("Stop aru dev before running or debugging the selected project.");
+      return;
+    }
+    const project = this.projects.active;
+    if (project === undefined) {
+      await vscode.window.showErrorMessage("Select an Arandu filesystem project before running or debugging it.");
+      return;
+    }
+    if (this.taskCoordinator.isRunning(project.key)) {
+      await vscode.window.showInformationMessage("Wait for the active Aru task to finish before running or debugging this project.");
+      return;
+    }
+    if (project.folder.uri.scheme !== "file") {
+      await vscode.window.showErrorMessage("Run and Debug require an Arandu project on the local filesystem.");
+      return;
+    }
+    if (vscode.extensions.getExtension("golang.go") === undefined) {
+      await vscode.window.showErrorMessage("Install the Go extension to run or debug an Arandu project.");
+      return;
+    }
+    try {
+      const started = await vscode.debug.startDebugging(
+        project.folder,
+        aranduDebugConfiguration(project),
+        { noDebug },
+      );
+      if (!started) {
+        await vscode.window.showErrorMessage("The Go debugger did not start the selected Arandu project.");
+      }
+    } catch (error: unknown) {
+      await vscode.window.showErrorMessage(`Cannot start the selected Arandu project: ${errorMessage(error)}`);
+    }
+  }
+
   private async startDev(): Promise<void> {
     if (this.devTerminal !== undefined) {
       this.devTerminal.show(false);
@@ -404,6 +492,14 @@ class AranduController implements vscode.Disposable {
     const folder = project.folder;
     if (!vscode.workspace.isTrusted) {
       await vscode.window.showErrorMessage("Trust this workspace before starting aru dev.");
+      return;
+    }
+    if (this.debugSessions.isRunning(project)) {
+      await vscode.window.showWarningMessage("Stop Run or Debug for the selected project before starting aru dev.");
+      return;
+    }
+    if (this.taskCoordinator.isRunning(project.key)) {
+      await vscode.window.showInformationMessage("Wait for the active Aru task to finish before starting aru dev.");
       return;
     }
     try {

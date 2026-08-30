@@ -1,7 +1,7 @@
 {
   "name": "arandu",
   "displayName": "Arandu",
-  "description": "Kyse language intelligence and project navigation for Arandu.",
+  "description": "Go to Definition for Arandu view and component references in Kyse and view references in Go, plus native Run and Debug, Project Map, and Doctor.",
   "version": "0.1.3",
   "preview": true,
   "publisher": "arandu-io",
@@ -78,6 +78,41 @@
     "typescript": "5.9.3"
   },
   "contributes": {
+    "taskDefinitions": [
+      {
+        "type": "arandu",
+        "required": [
+          "task",
+          "project"
+        ],
+        "properties": {
+          "task": {
+            "type": "string",
+            "description": "The Arandu task kind.",
+            "enum": [
+              "view-build",
+              "command",
+              "update-aru"
+            ]
+          },
+          "project": {
+            "type": "string",
+            "description": "The canonical URI of the selected Arandu project."
+          },
+          "command": {
+            "type": "string",
+            "description": "The catalog command used by an extension-provided task."
+          },
+          "args": {
+            "type": "array",
+            "description": "The argument array used by an extension-provided task.",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    ],
     "configuration": {
       "title": "Arandu",
       "properties": {
@@ -114,10 +149,18 @@
         "category": "Arandu"
       },
       {
+        "command": "arandu.aru.runCommand",
+        "title": "Run Aru Command…",
+        "category": "Arandu",
+        "icon": "$(terminal)",
+        "enablement": "arandu.project.selected && isWorkspaceTrusted"
+      },
+      {
         "command": "arandu.dev.start",
         "title": "Start Development Server",
         "category": "Arandu",
-        "icon": "$(play)"
+        "icon": "$(play)",
+        "enablement": "arandu.project.selected && isWorkspaceTrusted && !arandu.dev.running && !arandu.debug.running"
       },
       {
         "command": "arandu.dev.stop",
@@ -129,7 +172,22 @@
         "command": "arandu.dev.restart",
         "title": "Restart Development Server",
         "category": "Arandu",
-        "icon": "$(debug-restart)"
+        "icon": "$(debug-restart)",
+        "enablement": "arandu.project.selected && isWorkspaceTrusted && arandu.dev.running && !arandu.debug.running"
+      },
+      {
+        "command": "arandu.debug.start",
+        "title": "Debug Selected Project",
+        "category": "Arandu",
+        "icon": "$(debug-start)",
+        "enablement": "arandu.project.selected && isWorkspaceTrusted && !arandu.dev.running"
+      },
+      {
+        "command": "arandu.debug.run",
+        "title": "Run Selected Project Without Debugging",
+        "category": "Arandu",
+        "icon": "$(run)",
+        "enablement": "arandu.project.selected && isWorkspaceTrusted && !arandu.dev.running"
       },
       {
         "command": "arandu.doctor.run",
@@ -173,13 +231,23 @@
       },
       {
         "view": "arandu.development",
-        "contents": "Start the development server or inspect the project.\n[Start aru dev](command:arandu.dev.start)\n[Run Doctor](command:arandu.doctor.run)\n[Configure Aru](command:arandu.aru.configure)",
-        "when": "arandu.project.selected && !arandu.dev.running"
+        "contents": "Start the development server or inspect the project.\n[Debug Selected Project](command:arandu.debug.start)\n[Run Without Debugging](command:arandu.debug.run)\n[Start aru dev](command:arandu.dev.start)\n[Run Aru Command](command:arandu.aru.runCommand)\n[Run Doctor](command:arandu.doctor.run)\n[Configure Aru](command:arandu.aru.configure)",
+        "when": "arandu.project.selected && !arandu.dev.running && !arandu.debug.running"
+      },
+      {
+        "view": "arandu.development",
+        "contents": "A Go Run or Debug session is active for this project. Stop it before starting aru dev.",
+        "when": "arandu.project.selected && !arandu.dev.running && arandu.debug.running"
       },
       {
         "view": "arandu.development",
         "contents": "The development server is running.\n[Stop](command:arandu.dev.stop)\n[Restart](command:arandu.dev.restart)\n[Run Doctor](command:arandu.doctor.run)",
         "when": "arandu.project.selected && arandu.dev.running"
+      },
+      {
+        "view": "debug",
+        "contents": "Run or debug the selected Arandu project with the Go debugger.\n[Debug Selected Project](command:arandu.debug.start)\n[Run Without Debugging](command:arandu.debug.run)",
+        "when": "arandu.project.selected && isWorkspaceTrusted && !arandu.dev.running"
       }
     ],
     "menus": {
@@ -201,7 +269,7 @@
         },
         {
           "command": "arandu.dev.start",
-          "when": "view == arandu.projectMap && arandu.project.selected && !arandu.dev.running",
+          "when": "view == arandu.projectMap && arandu.project.selected && !arandu.dev.running && !arandu.debug.running",
           "group": "navigation@4"
         },
         {
@@ -211,8 +279,18 @@
         },
         {
           "command": "arandu.dev.restart",
-          "when": "view == arandu.projectMap && arandu.project.selected && arandu.dev.running",
+          "when": "view == arandu.projectMap && arandu.project.selected && arandu.dev.running && !arandu.debug.running",
           "group": "navigation@5"
+        },
+        {
+          "command": "arandu.debug.start",
+          "when": "view == arandu.development && arandu.project.selected && isWorkspaceTrusted && !arandu.dev.running",
+          "group": "navigation@2"
+        },
+        {
+          "command": "arandu.debug.run",
+          "when": "view == arandu.development && arandu.project.selected && isWorkspaceTrusted && !arandu.dev.running",
+          "group": "navigation@3"
         }
       ]
     },
