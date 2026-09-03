@@ -1,8 +1,13 @@
 package extension_test
 
 import (
+	"encoding/json"
+	"net/url"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -130,5 +135,197 @@ func TestTheDevelopmentViewUsesTheSameDoctorRefreshWithoutStartingProcesses(t *t
 		if strings.Contains(source, forbidden) {
 			t.Errorf("Development view introduced forbidden process execution %q", forbidden)
 		}
+	}
+}
+
+func TestTheProjectGraphRefusesFileTargetsOutsideTheTrustedProjectRoot(t *testing.T) {
+	probe := newProjectGraphProbe(t)
+
+	for _, scenario := range []struct{ name, file string }{
+		{"an absolute file outside the project", "file:///etc/passwd"},
+		{"an https target", "https://example.invalid/payload"},
+		{"a command target", "command:workbench.action.terminal.new"},
+		{"a remote file host", "file://example.invalid/etc/passwd"},
+		{"a sibling of the project root", fileURI(probe.outside)},
+		{"an encoded traversal out of the project root", fileURI(probe.root) + "/%2e%2e/outside/secret.txt"},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			verdict := probe.parse(t, scenario.file)
+			if !strings.HasPrefix(verdict, "refused ") {
+				t.Fatalf("project graph naming %s was %s", scenario.name, verdict)
+			}
+		})
+	}
+}
+
+func TestTheProjectGraphKeepsFileTargetsInsideTheTrustedProjectRoot(t *testing.T) {
+	probe := newProjectGraphProbe(t)
+	inside := filepath.Join(probe.root, "app", "http", "handler.go")
+
+	verdict := probe.parse(t, fileURI(inside))
+	if verdict != "accepted "+strconv.Quote(inside) {
+		t.Fatalf("project graph naming a workspace file was %s, want accepted %q", verdict, inside)
+	}
+}
+
+func TestTheProjectMapAndDoctorBuildTheirURIsFromTheConfinedPath(t *testing.T) {
+	for _, name := range []string{"src/projectMap.ts", "src/extension.ts"} {
+		raw, err := os.ReadFile(rootPath(t, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		source := string(raw)
+		if strings.Contains(source, "Uri.parse(") {
+			t.Errorf("%s still builds a URI from an unconfined project graph string", name)
+		}
+		if !strings.Contains(source, "vscode.Uri.file(") {
+			t.Errorf("%s does not build its project graph URI from a filesystem path", name)
+		}
+	}
+
+	raw, err := os.ReadFile(rootPath(t, "src/extension.ts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "parseProjectGraph(response, project.root.fsPath)") {
+		t.Fatal("the extension does not confine the project graph to the selected project root")
+	}
+}
+
+type projectGraphProbe struct {
+	harness string
+	root    string
+	outside string
+}
+
+// newProjectGraphProbe bundles the project graph contract and runs it under Node,
+// because the trust boundary it enforces cannot be observed by reading the source.
+func newProjectGraphProbe(t *testing.T) projectGraphProbe {
+	t.Helper()
+	workspace := t.TempDir()
+	probe := projectGraphProbe{
+		harness: filepath.Join(workspace, "harness.cjs"),
+		root:    filepath.Join(workspace, "project"),
+		outside: filepath.Join(workspace, "outside", "secret.txt"),
+	}
+	bundleTypeScript(t, "src/projectGraphSchema.ts", filepath.Join(workspace, "schema.cjs"))
+	write(t, probe.harness, `"use strict";
+const { readFileSync } = require("node:fs");
+const { parseProjectGraph } = require("./schema.cjs");
+const [, , fixture, root] = process.argv;
+try {
+  const graph = parseProjectGraph(JSON.parse(readFileSync(fixture, "utf8")), root);
+  process.stdout.write("accepted " + JSON.stringify(graph.nodes.map((node) => node.file ?? "")));
+} catch (error) {
+  process.stdout.write("refused " + (error instanceof Error ? error.message : String(error)));
+}
+`)
+	return probe
+}
+
+// parse answers what the contract did with a graph naming file, as
+// "accepted <json>" or "refused <message>".
+func (probe projectGraphProbe) parse(t *testing.T, file string) string {
+	t.Helper()
+	fixture := filepath.Join(t.TempDir(), "graph.json")
+	write(t, fixture, projectGraphFixture(t, file))
+	command := exec.Command("node", probe.harness, fixture, probe.root)
+	output, err := command.CombinedOutput()
+	if err != nil {
+		t.Fatalf("run the project graph probe: %v\n%s", err, output)
+	}
+	verdict := strings.TrimSpace(string(output))
+	if strings.HasPrefix(verdict, "accepted ") {
+		var files []string
+		if err := json.Unmarshal([]byte(strings.TrimPrefix(verdict, "accepted ")), &files); err != nil {
+			t.Fatalf("decode the accepted project graph: %v\n%s", err, verdict)
+		}
+		if len(files) != 1 {
+			t.Fatalf("project graph probe returned %d nodes", len(files))
+		}
+		return "accepted " + strconv.Quote(files[0])
+	}
+	return verdict
+}
+
+// projectGraphFixture builds the smallest contract-valid graph whose single
+// node names file, so the probe measures the file boundary and nothing else.
+func projectGraphFixture(t *testing.T, file string) string {
+	t.Helper()
+	var contract struct {
+		SchemaVersion int `json:"schemaVersion"`
+		Groups        []struct {
+			ID    string `json:"id"`
+			Label string `json:"label"`
+		} `json:"groups"`
+	}
+	readJSON(t, "src/projectGraphContract.json", &contract)
+
+	type group struct {
+		ID      string   `json:"id"`
+		Label   string   `json:"label"`
+		NodeIDs []string `json:"nodeIds"`
+	}
+	groups := make([]group, 0, len(contract.Groups))
+	for index, declared := range contract.Groups {
+		nodeIDs := []string{}
+		if index == 0 {
+			nodeIDs = []string{"probe"}
+		}
+		groups = append(groups, group{ID: declared.ID, Label: declared.Label, NodeIDs: nodeIDs})
+	}
+	graph := map[string]any{
+		"schemaVersion": contract.SchemaVersion,
+		"groups":        groups,
+		"nodes": []map[string]any{{
+			"id":    "probe",
+			"kind":  "handler",
+			"label": "Probe",
+			"file":  file,
+			"line":  0,
+		}},
+		"edges": []map[string]any{},
+	}
+	encoded, err := json.Marshal(graph)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(encoded)
+}
+
+// bundleTypeScript compiles one extension module for Node so a probe can call it.
+func bundleTypeScript(t *testing.T, entry string, outfile string, options ...string) {
+	t.Helper()
+	esbuild := rootPath(t, "node_modules", ".bin", "esbuild")
+	if _, err := os.Stat(esbuild); err != nil {
+		t.Fatalf("the extension probes need the pinned esbuild from npm ci: %v", err)
+	}
+	arguments := append([]string{
+		entry,
+		"--bundle",
+		"--platform=node",
+		"--format=cjs",
+		"--target=node20",
+		"--log-level=warning",
+		"--outfile=" + outfile,
+	}, options...)
+	command := exec.Command(esbuild, arguments...)
+	command.Dir = rootPath(t)
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("bundle %s: %v\n%s", entry, err, output)
+	}
+}
+
+func fileURI(name string) string {
+	return (&url.URL{Scheme: "file", Path: name}).String()
+}
+
+func write(t *testing.T, name string, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(name, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
 	}
 }

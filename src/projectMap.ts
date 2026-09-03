@@ -100,7 +100,7 @@ export class ProjectMapProvider implements vscode.TreeDataProvider<ProjectMapEnt
       : `${entry.node.label}\n${entry.node.detail}`;
     item.iconPath = nodeIcon(entry.node);
     if (entry.node.file !== undefined) {
-      const uri = vscode.Uri.parse(entry.node.file, true);
+      const uri = vscode.Uri.file(entry.node.file);
       const position = new vscode.Position(entry.node.line ?? 0, entry.node.column ?? 0);
       item.resourceUri = uri;
       item.command = {

@@ -1,3 +1,5 @@
+import * as path from "node:path";
+import { fileURLToPath } from "node:url";
 import contract from "./projectGraphContract.json";
 
 export type DiagnosticLevel = "warning" | "error";
@@ -13,6 +15,11 @@ export interface ProjectGraphNode {
   readonly kind: string;
   readonly label: string;
   readonly detail?: string;
+  /**
+   * Absolute filesystem path inside the trusted project root. The wire format
+   * carries a URI, but every consumer receives a path so no caller can be
+   * handed a scheme the language server chose.
+   */
   readonly file?: string;
   readonly line?: number;
   readonly column?: number;
@@ -39,7 +46,17 @@ export class ProjectGraphContractError extends Error {
   }
 }
 
-export function parseProjectGraph(value: unknown): ProjectGraph {
+/**
+ * parseProjectGraph validates a project graph answered by the language server.
+ * trustedRoot is the absolute path of the selected project, and every file a
+ * node names must resolve inside it: the answer is untrusted input that reaches
+ * editor navigation, so a target outside the project is refused here rather
+ * than opened.
+ */
+export function parseProjectGraph(value: unknown, trustedRoot: string): ProjectGraph {
+  if (!path.isAbsolute(trustedRoot)) {
+    throw new ProjectGraphContractError("The trusted project root must be an absolute path.");
+  }
   const graph = expectRecord(value, "project graph");
   if (graph.schemaVersion !== contract.schemaVersion) {
     throw new ProjectGraphContractError(
@@ -71,7 +88,9 @@ export function parseProjectGraph(value: unknown): ProjectGraph {
     );
   }
 
-  const nodes = expectArray(graph.nodes, "project graph nodes").map(parseNode);
+  const nodes = expectArray(graph.nodes, "project graph nodes").map((raw, index) =>
+    parseNode(raw, index, trustedRoot),
+  );
   const nodeIDs = new Set<string>();
   for (const node of nodes) {
     if (nodeIDs.has(node.id)) {
@@ -102,7 +121,7 @@ export function parseProjectGraph(value: unknown): ProjectGraph {
   return { schemaVersion: 1, groups, nodes, edges };
 }
 
-function parseNode(raw: unknown, index: number): ProjectGraphNode {
+function parseNode(raw: unknown, index: number, trustedRoot: string): ProjectGraphNode {
   const node = expectRecord(raw, `project graph node ${index}`);
   const parsed: {
     id: string;
@@ -123,10 +142,11 @@ function parseNode(raw: unknown, index: number): ProjectGraphNode {
     parsed.detail = expectString(node.detail, `project graph node ${parsed.id} detail`);
   }
   if (node.file !== undefined && node.file !== "") {
-    parsed.file = expectString(node.file, `project graph node ${parsed.id} file`);
-    if (!/^[A-Za-z][A-Za-z\d+.-]*:/.test(parsed.file)) {
-      throw new ProjectGraphContractError(`Project graph node ${parsed.id} has a non-URI file.`);
-    }
+    parsed.file = expectContainedFile(
+      node.file,
+      trustedRoot,
+      `Project graph node ${parsed.id}`,
+    );
   }
   if (node.line !== undefined) {
     parsed.line = expectPosition(node.line, `project graph node ${parsed.id} line`);
@@ -164,6 +184,26 @@ function expectString(value: unknown, label: string): string {
     throw new ProjectGraphContractError(`${label} must be a non-empty string.`);
   }
   return value;
+}
+
+/**
+ * expectContainedFile turns a file URI answered by the language server into a
+ * path under trustedRoot. It refuses every other scheme, a remote host, and any
+ * traversal — percent-encoded or not — that leaves the project.
+ */
+function expectContainedFile(value: unknown, trustedRoot: string, label: string): string {
+  const uri = expectString(value, `${label} file`);
+  let target: string;
+  try {
+    target = path.resolve(fileURLToPath(uri));
+  } catch {
+    throw new ProjectGraphContractError(`${label} does not name a local file URI.`);
+  }
+  const relative = path.relative(path.resolve(trustedRoot), target);
+  if (relative === "" || relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+    throw new ProjectGraphContractError(`${label} names a file outside the trusted project root.`);
+  }
+  return target;
 }
 
 function expectPosition(value: unknown, label: string): number {

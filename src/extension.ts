@@ -226,7 +226,8 @@ class AranduController implements vscode.Disposable {
 
   private async refreshGraph(): Promise<void> {
     const client = this.client;
-    if (client === undefined || client.state !== State.Running) {
+    const project = this.projects.active;
+    if (client === undefined || client.state !== State.Running || project === undefined) {
       return;
     }
     try {
@@ -234,7 +235,7 @@ class AranduController implements vscode.Disposable {
       if (this.client !== client) {
         return;
       }
-      const graph = parseProjectGraph(response);
+      const graph = parseProjectGraph(response, project.root.fsPath);
       this.provider.setGraph(graph);
       this.publishDoctorDiagnostics(graph);
       this.tree.message = undefined;
@@ -473,7 +474,7 @@ class AranduController implements vscode.Disposable {
       if (node?.file === undefined) {
         continue;
       }
-      const uri = vscode.Uri.parse(node.file, true);
+      const uri = vscode.Uri.file(node.file);
       const start = new vscode.Position(node.line ?? 0, node.column ?? 0);
       const end = new vscode.Position(start.line, start.character + 1);
       const severity = node.level === "error"
