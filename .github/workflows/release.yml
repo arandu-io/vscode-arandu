@@ -6,6 +6,11 @@ on:
 
 permissions:
   contents: write
+  checks: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
   publish:
@@ -15,6 +20,33 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+
+      - name: Refuse a tag that main did not integrate with a green canonical run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          # release-guard: begin
+          set -euo pipefail
+          sha="$(git rev-parse --verify "refs/tags/${TAG}^{commit}")"
+          git fetch --no-tags --quiet origin "+refs/heads/main:refs/remotes/origin/main"
+          if ! git merge-base --is-ancestor "$sha" refs/remotes/origin/main; then
+            echo "release refused: ${TAG} is ${sha}, which is not an ancestor of main"
+            exit 1
+          fi
+          checks="$(gh api "repos/${REPO}/commits/${sha}/check-runs?filter=latest" \
+            --jq '.check_runs[] | select(.name == "check") | "\(.status) \(.conclusion)"')"
+          if [ -z "${checks}" ]; then
+            echo "release refused: no canonical ci run on ${sha}"
+            exit 1
+          fi
+          if [ "${checks}" != "completed success" ]; then
+            echo "release refused: the canonical ci run on ${sha} is ${checks}"
+            exit 1
+          fi
+          echo "release allowed: ${TAG} is ${sha}, integrated in main with a green canonical ci run"
+          # release-guard: end
 
       - uses: actions/setup-go@v7
         with:
