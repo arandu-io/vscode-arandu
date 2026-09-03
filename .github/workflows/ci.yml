@@ -58,6 +58,16 @@ jobs:
       - name: Reproducible VSIX and release allowlist
         run: make package
 
+      # The dependency audit above covers the whole installed tree, most of
+      # which only builds the extension. This step runs against the archive
+      # that has just been produced, so the claim that the packaging toolchain
+      # is not shipped is checked rather than argued.
+      - name: Packaging toolchain stays out of the archive
+        run: |
+          ls dist/*.vsix
+          GOWORK=off go test -race -count=1 -v ./tests/Feature/extension \
+            -run '^TestThePackagedArchiveInlinesOnlyProductionDependencies$'
+
       - uses: actions/upload-artifact@v4
         with:
           name: arandu-vsix

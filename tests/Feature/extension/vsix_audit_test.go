@@ -2,6 +2,7 @@ package extension_test
 
 import (
 	"archive/zip"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -223,6 +224,172 @@ func argumentAfter(fields []string, want string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// TestThePackagedArchiveInlinesOnlyProductionDependencies requires every
+// package inlined into the shipped bundle to be reachable from the manifest's
+// runtime dependencies.
+//
+// The toolchain that builds the extension is thirty times larger than what the
+// extension runs on, and a vulnerability reported against any of it fails the
+// dependency audit for code the archive does not contain. Answering that with
+// "it is only a build tool" is a claim, and a claim is what this test replaces:
+// a build tool that leaked into the bundle would be redistributed to every
+// installation, would owe a third-party notice, and would carry its advisories
+// with it.
+func TestThePackagedArchiveInlinesOnlyProductionDependencies(t *testing.T) {
+	resolved := resolvedVersions(t)
+	closure := productionClosure(t, resolved)
+
+	development := 0
+	for name := range resolved {
+		if _, production := closure[name]; !production {
+			development++
+		}
+	}
+	if development == 0 {
+		t.Fatal("package-lock.json pins no development-only package, so this test proves nothing")
+	}
+
+	// qs is the query parser the packaging tool reaches through its HTTP
+	// client, and the advisories reported against it are why this boundary is
+	// checked rather than asserted in prose. It has to stay outside the closure
+	// the archive may inline; the inlined-module check below then proves it is
+	// not in the archive.
+	if _, production := closure["qs"]; production {
+		t.Error("qs is reachable from the manifest's runtime dependencies, so the packaging tool's query parser would be redistributed")
+	}
+
+	inlined, source := archivedPackages(t), "packaged archive"
+	if len(inlined) == 0 {
+		inlined, source = bundledPackages(t), "built bundle"
+	}
+	if len(inlined) == 0 {
+		t.Logf("no packaged archive and no built bundle in %s/; only the lockfile boundary was checked", buildDirectory)
+		return
+	}
+	t.Logf("read %d inlined packages from the %s, against %d development-only packages", len(inlined), source, development)
+	for _, name := range inlined {
+		if _, production := closure[name]; !production {
+			t.Errorf("the shipped bundle inlines %s, which no runtime dependency reaches", name)
+		}
+	}
+}
+
+// TestTheLockfilePinsEveryDependencyExactly requires the dependency tree to be
+// reproducible from the committed lockfile alone.
+//
+// An audit result only means something about the tree that was audited. A
+// manifest range, a lockfile entry without an integrity hash, or a root version
+// that disagrees with the manifest all let a later install resolve something
+// the audit never saw.
+func TestTheLockfilePinsEveryDependencyExactly(t *testing.T) {
+	var manifest struct {
+		Version      string            `json:"version"`
+		Dependencies map[string]string `json:"dependencies"`
+		DevDeps      map[string]string `json:"devDependencies"`
+	}
+	readJSON(t, "package.json", &manifest)
+
+	var lock struct {
+		Version         string `json:"version"`
+		LockfileVersion int    `json:"lockfileVersion"`
+		Packages        map[string]struct {
+			Version   string `json:"version"`
+			Resolved  string `json:"resolved"`
+			Integrity string `json:"integrity"`
+			Link      bool   `json:"link"`
+		} `json:"packages"`
+	}
+	readJSON(t, "package-lock.json", &lock)
+
+	if lock.LockfileVersion < 3 {
+		t.Errorf("package-lock.json is lockfile version %d; version 3 is what records an integrity hash for every entry", lock.LockfileVersion)
+	}
+	if lock.Version != manifest.Version {
+		t.Errorf("package-lock.json records version %q and package.json records %q, so the lockfile describes a different release", lock.Version, manifest.Version)
+	}
+
+	for _, ranges := range []map[string]string{manifest.Dependencies, manifest.DevDeps} {
+		for name, constraint := range ranges {
+			if !exactVersion.MatchString(constraint) {
+				t.Errorf("package.json requires %s %q, a range: a later install can resolve a version no audit has seen", name, constraint)
+			}
+		}
+	}
+
+	pinned := 0
+	for path, pkg := range lock.Packages {
+		if path == "" || pkg.Link {
+			continue
+		}
+		pinned++
+		if !exactVersion.MatchString(pkg.Version) {
+			t.Errorf("package-lock.json pins %s at %q, which is not an exact version", path, pkg.Version)
+		}
+		if pkg.Resolved == "" {
+			t.Errorf("package-lock.json gives %s no resolved location", path)
+		}
+		if pkg.Integrity == "" {
+			t.Errorf("package-lock.json gives %s no integrity hash, so its contents are not pinned", path)
+		}
+	}
+	if pinned == 0 {
+		t.Fatal("package-lock.json pins nothing, so this test proves nothing")
+	}
+}
+
+// exactVersion matches a single semantic version and nothing else: no caret,
+// tilde, range, wildcard or URL.
+var exactVersion = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$`)
+
+// archivedPackages is the set of packages inlined into the bundle inside the
+// packaged archive, read from the archive rather than from the build tree so
+// what is checked is what would be installed.
+func archivedPackages(t *testing.T) []string {
+	t.Helper()
+	matches, err := filepath.Glob(rootPath(t, buildDirectory, "*.vsix"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(matches) == 0 {
+		return nil
+	}
+	sort.Strings(matches)
+
+	found := make(map[string]struct{})
+	for _, path := range matches {
+		archive, err := zip.OpenReader(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		bundle := false
+		for _, file := range archive.File {
+			if file.Name != "extension/dist/extension.js" {
+				continue
+			}
+			bundle = true
+			reader, err := file.Open()
+			if err != nil {
+				archive.Close()
+				t.Fatal(err)
+			}
+			raw, err := io.ReadAll(reader)
+			reader.Close()
+			if err != nil {
+				archive.Close()
+				t.Fatal(err)
+			}
+			for _, match := range bundledModule.FindAllStringSubmatch(string(raw), -1) {
+				found[match[1]] = struct{}{}
+			}
+		}
+		archive.Close()
+		if !bundle {
+			t.Fatalf("%s carries no extension/dist/extension.js", filepath.Base(path))
+		}
+	}
+	return sortedKeys(found)
 }
 
 func releaseVSIXFiles() []string {
