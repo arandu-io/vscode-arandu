@@ -1,17 +1,37 @@
+import { execFile } from "node:child_process";
 import { constants } from "node:fs";
 import { access, stat } from "node:fs/promises";
 import * as path from "node:path";
 import * as vscode from "vscode";
 import adapterContract from "./adapterContract.json";
+import { isNewerStableVersion, parseStableVersion } from "./semver";
 import updateContract from "./updateContract.json";
 
 export interface AruResolution {
   readonly executable: string;
   readonly source: string;
   readonly managedByHomebrew: boolean;
+  readonly version: string;
 }
 
+/**
+ * The oldest Aru that answers the project graph request this extension sends.
+ * An older one starts, reports no graph, and leaves the editor blaming itself.
+ */
+const minimumAruVersion = "v0.36.0";
+
+/** Aru identifies itself as "aru <version>"; nothing else may be executed as Aru. */
+const identityPattern = /^aru\s+(\S+)$/;
+
+/**
+ * resolveAruExecutable answers the Aru this workspace may run. Every caller
+ * executes what it returns, so the workspace has to be trusted and the
+ * candidate has to prove it is a supported Aru before it is handed over.
+ */
 export async function resolveAruExecutable(folder: vscode.WorkspaceFolder): Promise<AruResolution> {
+  if (adapterContract.trustedWorkspacesOnly && !vscode.workspace.isTrusted) {
+    throw new Error("Trust this workspace before running Aru.");
+  }
   const configured = vscode.workspace
     .getConfiguration("arandu", folder.uri)
     .get<string>("aru.path", "")
@@ -27,6 +47,7 @@ export async function resolveAruExecutable(folder: vscode.WorkspaceFolder): Prom
       executable: configured,
       source: adapterContract.aruPathOrder[0],
       managedByHomebrew: isHomebrewManagedAru(configured),
+      version: await verifyAru(configured),
     };
   }
 
@@ -47,6 +68,7 @@ export async function resolveAruExecutable(folder: vscode.WorkspaceFolder): Prom
       return {
         ...candidate,
         managedByHomebrew: isHomebrewManagedAru(candidate.executable),
+        version: await verifyAru(candidate.executable),
       };
     }
     seen.add(candidate.executable);
@@ -54,6 +76,45 @@ export async function resolveAruExecutable(folder: vscode.WorkspaceFolder): Prom
   throw new Error(
     "Aru was not found in arandu.aru.path, PATH, /opt/homebrew/bin/aru, or /usr/local/bin/aru. Install it with Homebrew or configure its absolute path.",
   );
+}
+
+/**
+ * verifyAru asks a candidate who it is and answers the version it proved.
+ * Being executable and being named aru say nothing about what will be
+ * spawned in the project directory, so the handshake happens first.
+ */
+async function verifyAru(executable: string): Promise<string> {
+  const reported = await runAruVersion(executable);
+  const identity = identityPattern.exec(reported);
+  if (identity?.[1] === undefined) {
+    throw new Error(`${executable} did not identify itself as Aru.`);
+  }
+  const version = parseStableVersion(identity[1]);
+  if (version === undefined) {
+    throw new Error(`${executable} reported the unreadable Aru version ${JSON.stringify(reported)}.`);
+  }
+  if (isNewerStableVersion(minimumAruVersion, version.text)) {
+    throw new Error(
+      `Aru ${version.text} at ${executable} is older than ${minimumAruVersion}, which this extension requires.`,
+    );
+  }
+  return version.text;
+}
+
+function runAruVersion(executable: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile(executable, ["version"], {
+      encoding: "utf8",
+      timeout: updateContract.versionTimeoutMilliseconds,
+      windowsHide: true,
+    }, (error, stdout) => {
+      if (error !== null) {
+        reject(new Error(`${executable} did not answer the Aru version handshake.`));
+        return;
+      }
+      resolve(stdout.trim());
+    });
+  });
 }
 
 export async function resolveHomebrewExecutable(): Promise<{ readonly executable: string; readonly source: string }> {

@@ -1,4 +1,3 @@
-import { execFile } from "node:child_process";
 import * as https from "node:https";
 import * as vscode from "vscode";
 import { resolveAruExecutable, resolveHomebrewExecutable, type AruResolution } from "./aru";
@@ -62,26 +61,21 @@ export class AruUpdateManager implements vscode.Disposable {
     if (this.disposed) {
       return;
     }
-    const reported = await readAruVersion(resolution.executable);
-    const installed = reported === undefined ? undefined : parseStableVersion(reported);
-    if (installed === undefined) {
-      this.clearAvailableUpdate();
-      return;
-    }
+    const installed = resolution.version;
     const latest = await latestStableRelease(this.globalState, this.output);
     if (latest === undefined || this.disposed) {
       return;
     }
-    if (!isNewerStableVersion(latest, installed.text)) {
+    if (!isNewerStableVersion(latest, installed)) {
       this.clearAvailableUpdate();
       return;
     }
 
-    this.available = { resolution, installed: installed.text, latest };
+    this.available = { resolution, installed, latest };
     const updateAction = resolution.managedByHomebrew ? updateContract.updateAction : configureAction;
     const message = resolution.managedByHomebrew
-      ? `Aru ${latest} is available; ${installed.text} is installed.`
-      : `Aru ${latest} is available; ${installed.text} at ${resolution.executable} is not managed by Homebrew.`;
+      ? `Aru ${latest} is available; ${installed} is installed.`
+      : `Aru ${latest} is available; ${installed} at ${resolution.executable} is not managed by Homebrew.`;
     this.status.text = `$(cloud-download) Aru ${latest} available`;
     this.status.tooltip = resolution.managedByHomebrew
       ? `${message} Update only when you choose.`
@@ -198,7 +192,8 @@ export class AruUpdateManager implements vscode.Disposable {
         return;
       }
       await vscode.window.showInformationMessage("Homebrew finished updating Aru.");
-      await this.performCheck(active);
+      this.clearAvailableUpdate();
+      await this.performCheck(await resolveAruExecutable(folder));
     } catch (error: unknown) {
       await vscode.window.showErrorMessage(`Cannot update Aru with Homebrew: ${errorMessage(error)}`);
     } finally {
@@ -217,18 +212,6 @@ export class AruUpdateManager implements vscode.Disposable {
       });
     });
   }
-}
-
-function readAruVersion(executable: string): Promise<string | undefined> {
-  return new Promise((resolve) => {
-    execFile(executable, ["version"], {
-      encoding: "utf8",
-      timeout: updateContract.versionTimeoutMilliseconds,
-      windowsHide: true,
-    }, (error, stdout) => {
-      resolve(error === null ? stdout.trim() : undefined);
-    });
-  });
 }
 
 async function latestStableRelease(state: vscode.Memento, output: vscode.LogOutputChannel): Promise<string | undefined> {
