@@ -1,6 +1,7 @@
-# Reproducible release artifacts are built locally and by CI.
+# Reproducible release artifacts are built locally and by CI. Only this
+# directory is ignored: a packaged extension anywhere else was not written by
+# the packaging target, and git has to show it rather than hide it.
 /dist/
-*.vsix
 
 # The extension has no local Node dependency graph. This entry prevents an
 # accidental npx configuration from entering a commit.
