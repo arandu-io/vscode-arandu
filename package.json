@@ -53,10 +53,10 @@
     "arandu",
     "e2e",
     "go",
-    "htmx",
     "kyse",
     "templates",
-    "testing"
+    "testing",
+    "ypy"
   ],
   "capabilities": {
     "untrustedWorkspaces": {

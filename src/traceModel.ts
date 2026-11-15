@@ -169,7 +169,7 @@ export function parseTrace(raw: unknown): Trace {
 // requestsByStep answers, for each step index, the positions in the network of
 // the requests that started while it was the current step: from its start to
 // the next step's, and to the end for the last one. A step's requests are the
-// ones its action caused, including the htmx swaps that finish after it.
+// ones its action caused, including the YPY swaps that finish after it.
 export function requestsByStep(trace: Trace): Map<number, number[]> {
   const out = new Map<number, number[]>();
   const steps = [...trace.steps].filter((step) => step.started !== undefined)
