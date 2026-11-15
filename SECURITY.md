@@ -26,7 +26,12 @@ While the extension is on `v0.x`, only the latest minor is supported.
 
 ## Supply chain
 
-- The installed extension has no extension-host runtime or dependency graph
+- The installed extension is one bundled `dist/extension.js`, TypeScript built
+  by esbuild, and it runs in the extension host. Its one runtime dependency,
+  `vscode-languageclient`, is bundled into that file; nothing is installed beside
+  it
 - CI creates the VSIX twice and requires byte-identical output
 - A Go auditor rejects every file outside the release allowlist
-- The packaging tool version is pinned and runs without a repository lockfile
+- Development tools are installed with `npm ci --ignore-scripts` from the
+  committed lockfile, `npm audit` blocks the build, and the packaging tool
+  version is pinned

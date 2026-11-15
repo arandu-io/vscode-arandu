@@ -12,10 +12,11 @@ addresses belong to HYZIS - SERVICOS DIGITAIS LTDA - EPP, which is the company
 that holds the copyright: `paulorlima@` is the named one and publishes,
 `admin@` is the internal one and does not.
 
-So the account that uploads, the identity on the commits, and the entity on the
-licence are all the same company, reached by the same address. That is the point
-of writing it down: an account chosen ad hoc for one release is the one nobody
-can find when the next release needs it.
+So the account that uploads and the entity on the licence are the same company.
+The commits of this repository are made as `HYZIS <admin@hyz.is>`, the internal
+address, which is expected. That is the point of writing the publisher down: an
+account chosen ad hoc for one release is the one nobody can find when the next
+release needs it.
 
 This matters beyond tidiness: claiming ownership of the namespace is a public
 issue on the registry's repository, and a namespace held by a company while a

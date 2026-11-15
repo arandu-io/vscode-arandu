@@ -24,12 +24,16 @@ gofmt -l $(find . -name '*.go' -not -path '*/testdata/*')
 go vet ./...
 go test -race -count=1 ./...
 go run ./cmd/repository-audit .
+npm run typecheck
 make package
 ```
 
-The extension itself is declarative. Go owns its contracts and package
-auditors; the pinned VSCE invocation only turns the approved assets into the
-platform's required VSIX envelope. `make package` builds twice, compares both
+`make check` runs all of them. The extension is a TypeScript bundle in `src/`
+(esbuild builds `dist/extension.js`) plus declarative assets: grammar, snippets
+and language configuration. Go owns its contracts and package auditors, and
+`npm run typecheck` is the `tsc --noEmit` the TypeScript has to pass; the pinned
+VSCE invocation turns the approved assets into the platform's required VSIX
+envelope. `make package` builds twice, compares both
 archives byte for byte, and checks their contents against the Go allowlist. CI
 also blocks known vulnerabilities with `govulncheck`.
 
